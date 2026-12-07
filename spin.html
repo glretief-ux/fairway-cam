@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fairway Cam – Spin Lab</title>
+<style>
+:root{--bg:#0b1410;--card:#14221b;--line:#24382d;--ink:#eaf3ec;--mut:#8fa89a;--acc:#7CFC9A;--warn:#ffb454;--bad:#ff6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Verdana,sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 24px) env(safe-area-inset-left)}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px}
+h1{font-size:17px;margin:0}h1 span{color:var(--acc)}
+a{color:var(--acc)}
+#stage{position:relative;width:100%;background:#000;aspect-ratio:16/9;max-height:56vh;margin:0 auto;overflow:hidden}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;touch-action:none}
+#vid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#status{position:absolute;left:8px;right:8px;bottom:8px;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.65);font-size:14px;line-height:1.3;pointer-events:none}
+.row{display:flex;gap:8px;padding:8px 14px;flex-wrap:wrap;align-items:center}
+.btn{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:700;background:var(--acc);color:#04210f}
+.btn.sec{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.4}
+select,input[type=number]{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:15px;min-width:110px;flex:1}
+input[type=range]{flex:1;width:100%}
+.card{margin:6px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.card h2{font-size:13px;margin:0 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.8px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:#0f1b15;border-radius:10px;padding:10px 6px;text-align:center}
+.tile b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.tile small{color:var(--mut);font-size:11px}
+.tile.est b{color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 3px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:600}
+.note{font-size:12px;color:var(--mut);line-height:1.5}
+.hint{font-size:13px;line-height:1.55;color:var(--mut)}
+#strip{display:flex;gap:6px;overflow-x:auto;padding:4px 0}
+#strip canvas{width:84px;height:84px;border:2px solid var(--line);border-radius:8px;flex:none;background:#000}
+#strip canvas.sel{border-color:var(--acc)}
+#ed{width:100%;max-width:320px;aspect-ratio:1;display:block;margin:8px auto;border-radius:10px;background:#000;touch-action:none}
+details summary{cursor:pointer;color:var(--acc);font-size:14px;padding:4px 0}
+.ok{color:var(--acc)}.wn{color:var(--warn)}.bd{color:var(--bad)}
+</style>
+</head>
+<body>
+<header><h1>Fairway<span>Cam</span> · spin lab</h1><a href="index.html">← live tracker</a></header>
+
+<div class="card">
+  <h2>1 · Load your slo-mo clip</h2>
+  <div class="row" style="padding:0"><input type="file" id="file" accept="video/*" style="flex:1;color:var(--mut)"></div>
+  <div class="row" style="padding:8px 0 0">
+    <select id="fps"><option value="240" selected>Filmed at 240 fps</option><option value="120">Filmed at 120 fps</option><option value="480">Filmed at 480 fps</option><option value="1000">Filmed at 1000 fps</option></select>
+    <select id="club"></select>
+  </div>
+  <div class="note" id="info" style="margin-top:6px">No clip loaded.</div>
+</div>
+
+<div id="stage"><canvas id="view"></canvas><video id="vid" playsinline muted></video><div id="status">Load a clip to begin.</div></div>
+
+<div class="row" style="padding-bottom:0"><input type="range" id="seek" min="0" max="1000" value="0" disabled></div>
+<div class="row">
+  <button class="btn sec" id="bBack" disabled>◀ frame</button>
+  <button class="btn sec" id="bFwd" disabled>frame ▶</button>
+  <button class="btn" id="bGo" disabled>Analyse</button>
+</div>
+<div class="card" style="margin-top:0"><div class="hint"><b>2 ·</b> Slide to the last frame <i>before</i> the club touches the ball (ball at rest). <b>3 ·</b> Tap the ball. <b>4 ·</b> Analyse.</div></div>
+
+<div class="card" id="resCard" style="display:none">
+  <h2>Result</h2>
+  <div class="grid" id="tiles"></div>
+  <div class="note" id="resNote" style="margin-top:8px"></div>
+</div>
+
+<div class="card" id="frameCard" style="display:none">
+  <h2>Frames after impact</h2>
+  <div id="strip"></div>
+  <canvas id="ed" width="300" height="300"></canvas>
+  <div class="note" id="edNote">Tap a frame above. If the green line is wrong, tap the two ends of the ball's mark on the big picture to correct it.</div>
+  <div class="row" style="padding:8px 0 0"><button class="btn sec" id="bReset">Reset this frame to auto</button><button class="btn sec" id="bCsv">Export CSV</button></div>
+  <table style="margin-top:8px" id="tbl"><thead><tr><th>#</th><th>Line°</th><th>Δ°</th><th>Back-spin rpm</th><th>Quality</th></tr></thead><tbody></tbody></table>
+</div>
+
+<div class="card">
+  <details open><summary>How to film (important)</summary>
+  <div class="hint">
+  <b>Mark the ball:</b> with a thick dark marker, draw one continuous line all the way around the ball like a belt (a great circle). Place the ball so the belt faces the camera as a <b>straight vertical line</b> through the ball's centre.<br>
+  <b>Camera:</b> iPhone Camera app → Slo-mo → 1080p at 240 fps. Face-on, square to the target line, tripod, about 1.5–2 m from the ball with the ball filling roughly 1/20 of the frame width. Lock focus and exposure (long-press the ball).<br>
+  <b>Light:</b> full sun is best. Fast shutter = sharp ball. If the ball looks smeared in your clip, the spin line can't be read, so use more light or a slower swing.<br>
+  <b>Expect:</b> only 2–4 usable frames after impact at full speed.
+  </div></details>
+  <details><summary>Limits you should know</summary>
+  <div class="note">
+  A line mark repeats every half turn, so the largest rate this can read is half a revolution per frame: <b>about 3,600 rpm at 240 fps</b> (ok for driver and woods; irons and wedges will alias and show a wrong, lower number, shown with a warning). At 480 fps that doubles. This measures backspin only. Sidespin and spin axis can't be read from a single camera.
+  </div></details>
+</div>
+
+<script>
+'use strict';
+const BALL_MM=42.67;
+const CLUBS={'Driver':{launch:10.9,spin:2686,speed:167},'3 Wood':{launch:9.2,spin:3655,speed:158},'5 Iron':{launch:12.1,spin:5280,speed:132},'7 Iron':{launch:16.3,spin:7097,speed:120},'9 Iron':{launch:20.4,spin:8647,speed:102},'Pitching Wedge':{launch:24.2,spin:9304,speed:94},'Sand Wedge':{launch:28,spin:10200,speed:83}};
+function lumFromRGBA(d,out){for(let i=0,j=0;j<out.length;i+=4,j++)out[j]=(d[i]*77+d[i+1]*151+d[i+2]*28)>>8}
+
+function detectBlobs(lum,ref,W,H,o){
+  const cell=o.cell||12,cw=Math.ceil(W/cell),ch=Math.ceil(H/cell);
+  const cnt=new Uint16Array(cw*ch),sx=new Float64Array(cw*ch),sy=new Float64Array(cw*ch);
+  for(let y=0;y<H;y++){const row=y*W,cy=(y/cell|0)*cw;
+    for(let x=0;x<W;x++){const i=row+x,l=lum[i];
+      if(l>=o.thr&&l-ref[i]>=o.dthr){const c=cy+(x/cell|0);cnt[c]++;sx[c]+=x;sy[c]+=y}}}
+  const seen=new Uint8Array(cw*ch),out=[];
+  for(let c0=0;c0<cnt.length;c0++){
+    if(!cnt[c0]||seen[c0])continue;
+    const st=[c0];seen[c0]=1;let n=0,X=0,Y=0,minx=1e9,maxx=-1,miny=1e9,maxy=-1;
+    while(st.length){const c=st.pop();n+=cnt[c];X+=sx[c];Y+=sy[c];
+      const cx=c%cw,cy=(c/cw)|0;
+      if(cx<minx)minx=cx;if(cx>maxx)maxx=cx;if(cy<miny)miny=cy;if(cy>maxy)maxy=cy;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        const nx=cx+dx,ny=cy+dy;if(nx<0||ny<0||nx>=cw||ny>=ch)continue;
+        const k=ny*cw+nx;if(cnt[k]&&!seen[k]){seen[k]=1;st.push(k)}}}
+    out.push({n,x:X/n,y:Y/n,bw:(maxx-minx+1)*cell,bh:(maxy-miny+1)*cell});
+  }
+  return out;
+}
+function measureBall(lum,W,H,tx,ty){
+  let sx=tx|0,sy=ty|0,bl=0;
+  for(let y=Math.max(0,sy-20);y<Math.min(H,sy+21);y++)for(let x=Math.max(0,sx-20);x<Math.min(W,sx+21);x++){
+    const l=lum[y*W+x];if(l>bl){bl=l;sx=x;sy=y}}
+  if(bl<110)return null;
+  const th=bl*0.7,R=120,seen=new Uint8Array(W*H);seen[sy*W+sx]=1;const st=[sx,sy];
+  let n=0,X=0,Y=0,x0=1e9,x1=-1,y0=1e9,y1=-1;
+  while(st.length){const y=st.pop(),x=st.pop();n++;X+=x;Y+=y;
+    if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+    for(let k=0;k<24;k++){const s=(k>>2)+1,q=k&3,nx=x+(q===0?s:q===1?-s:0),ny=y+(q===2?s:q===3?-s:0);
+      if(nx<0||ny<0||nx>=W||ny>=H||Math.abs(nx-sx)>R||Math.abs(ny-sy)>R)continue;
+      const id=ny*W+nx;if(seen[id])continue;
+      if(lum[id]>=th){seen[id]=1;st.push(nx,ny)}}}
+  if(n<12)return null;
+  // dark line splits the ball: use bounding box of bright pixels
+  const d=Math.max(6,((x1-x0+1)+(y1-y0+1))/2);
+  return{x:(x0+x1)/2,y:(y0+y1)/2,d,seedLum:bl};
+}
+/* orientation of the dark line mark inside the ball disc. returns theta in (-pi/2,pi/2], y-down (clockwise on screen = positive) */
+function lineAngle(lum,W,H,cx,cy,r){
+  const x0=Math.max(0,Math.floor(cx-r)),x1=Math.min(W-1,Math.ceil(cx+r)),y0=Math.max(0,Math.floor(cy-r)),y1=Math.min(H-1,Math.ceil(cy+r));
+  const vals=[],r2=r*r;
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if((x-cx)**2+(y-cy)**2<=r2)vals.push(lum[y*W+x]);
+  if(vals.length<30)return null;
+  const s=vals.slice().sort((a,b)=>a-b),bright=s[Math.floor(s.length*0.8)],thr=bright*0.62;
+  let n=0,mx=0,my=0;const pts=[];
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if((x-cx)**2+(y-cy)**2<=r2&&lum[y*W+x]<thr){pts.push(x,y);n++;mx+=x;my+=y}
+  if(n<8)return null;
+  mx/=n;my/=n;let sxx=0,syy=0,sxy=0;
+  for(let i=0;i<pts.length;i+=2){const dx=pts[i]-mx,dy=pts[i+1]-my;sxx+=dx*dx;syy+=dy*dy;sxy+=dx*dy}
+  sxx/=n;syy/=n;sxy/=n;
+  const tr=sxx+syy,det=sxx*syy-sxy*sxy,disc=Math.sqrt(Math.max(0,tr*tr/4-det));
+  const l1=tr/2+disc,l2=Math.max(1e-6,tr/2-disc);
+  let th=0.5*Math.atan2(2*sxy,sxx-syy);
+  return{theta:th,elong:Math.sqrt(l1/l2),n,mx,my};
+}
+function wrapHalf(d){while(d>Math.PI/2)d-=Math.PI;while(d<=-Math.PI/2)d+=Math.PI;return d}
+function spinFromAngles(thetas,fps,dir){ // thetas: array of {theta,ok}; returns per-pair list
+  const out=[];
+  for(let i=1;i<thetas.length;i++){
+    const a=thetas[i-1],b=thetas[i];if(!a||!b||a.theta==null||b.theta==null){out.push(null);continue}
+    const d=wrapHalf(b.theta-a.theta);
+    out.push({d,rpm:d/(2*Math.PI)*fps*60*dir,alias:Math.abs(d)>70*Math.PI/180});
+  }
+  return out;
+}
+function median(a){const s=a.slice().sort((x,y)=>x-y);return s.length?(s.length%2?s[s.length>>1]:(s[s.length/2-1]+s[s.length/2])/2):null}
+function sim(v,launchDeg,rpm){
+  const m=.04593,r=.02135,A=Math.PI*r*r,rho=1.19,g=9.81,dt=.01;
+  let w=rpm*2*Math.PI/60,a=launchDeg*Math.PI/180,vx=v*Math.cos(a),vy=v*Math.sin(a),x=0,y=0,t=0,apex=0;
+  while(t<14){const sp=Math.hypot(vx,vy),s=r*w/Math.max(sp,1);
+    const cd=0.21+0.0025*Math.max(0,70-sp),cl=Math.min(.25,1.5*s),k=.5*rho*A*sp/m;
+    const ax=-cd*k*vx-cl*k*vy,ay=-g-cd*k*vy+cl*k*vx,px=x,py=y;
+    vx+=ax*dt;vy+=ay*dt;x+=vx*dt;y+=vy*dt;t+=dt;w*=Math.exp(-dt/25);if(y>apex)apex=y;
+    if(y<0){const f=py/(py-y||1);return{carry:px+(x-px)*f,apex,time:t}}}
+  return{carry:x,apex,time:t};
+}
+function estSpin(club,mph,launch){const c=CLUBS[club];return Math.max(1500,c.spin*(mph/c.speed)*(1+0.035*(launch-c.launch)))}
+/* pts: [{x,y,t}] pts[0]=origin(at rest); speed from consecutive detections */
+function flight(pts,ballPx){
+  if(pts.length<3)return null;
+  const mpp=BALL_MM/1000/ballPx,o=pts[0],p=pts.slice(1);
+  const dir=Math.sign(p[p.length-1].x-o.x)||1,sp=[];
+  for(let i=1;i<p.length&&sp.length<3;i++){const dt=p[i].t-p[i-1].t;if(dt>0)sp.push(Math.hypot(p[i].x-p[i-1].x,p[i].y-p[i-1].y)*mpp/dt)}
+  if(!sp.length)return null;
+  let sxx=0,sxy=0;for(const q of p.slice(0,3)){const dx=(q.x-o.x)*dir,dy=-(q.y-o.y);sxx+=dx*dx;sxy+=dx*dy}
+  return{dir,speedMs:sp.reduce((a,b)=>a+b,0)/sp.length,launch:Math.atan2(sxy,sxx)*180/Math.PI};
+}
+
+/* ================= app ================= */
+if(typeof document!=='undefined'){
+const $=id=>document.getElementById(id);
+const vid=$('vid'),view=$('view'),vctx=view.getContext('2d',{willReadFrequently:true});
+const A={W:0,H:0,lum:null,ref:null,ball:null,fileDt:1/30,dur:0,t0:0,frames:[],pts:[],dir:1,flightRes:null,sel:-1,manual:[]};
+const clubSel=$('club');Object.keys(CLUBS).forEach(k=>{const o=document.createElement('option');o.textContent=k;if(k==='Driver')o.selected=true;clubSel.appendChild(o)});
+const say=(t,c)=>{const s=$('status');s.innerHTML=t;s.style.color=c||''};
+const fps=()=>+$('fps').value;
+
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  vid.src=URL.createObjectURL(f);
+  await new Promise(r=>vid.onloadedmetadata=r);
+  const sc=Math.min(1,1280/vid.videoWidth);A.W=Math.round(vid.videoWidth*sc);A.H=Math.round(vid.videoHeight*sc);
+  view.width=A.W;view.height=A.H;$('stage').style.aspectRatio=A.W+'/'+A.H;A.lum=new Uint8Array(A.W*A.H);
+  A.dur=vid.duration;say('Probing frame spacing…');
+  await probe();
+  $('seek').disabled=false;$('bBack').disabled=false;$('bFwd').disabled=false;$('seek').max=Math.floor(A.dur/A.fileDt);$('seek').value=0;
+  await seekTo(0);
+  $('info').innerHTML=`${vid.videoWidth}×${vid.videoHeight}, ${A.dur.toFixed(2)} s, file frame spacing ${(A.fileDt*1000).toFixed(1)} ms. Real capture rate used for physics: <b>${fps()} fps</b> (change above if wrong).`;
+  say('Slide to the last frame before impact, then tap the ball.');
+};
+function probe(){return new Promise(res=>{
+  const ts=[];vid.currentTime=0;vid.playbackRate=1;
+  const cb=(n,m)=>{ts.push(m.mediaTime);if(ts.length<12&&!vid.ended)vid.requestVideoFrameCallback(cb);else{vid.pause();fin()}};
+  const fin=()=>{const d=[];for(let i=1;i<ts.length;i++)if(ts[i]>ts[i-1])d.push(ts[i]-ts[i-1]);A.fileDt=median(d)||1/30;res()};
+  if(!vid.requestVideoFrameCallback){A.fileDt=1/30;res();return}
+  vid.requestVideoFrameCallback(cb);vid.play().catch(()=>res());
+  setTimeout(()=>{if(ts.length<2){vid.pause();res()}},2500);
+})}
+function seekTo(i){return new Promise(res=>{
+  const t=Math.min(A.dur-1e-3,Math.max(0,i*A.fileDt+A.fileDt/2));
+  const done=()=>{vid.removeEventListener('seeked',done);setTimeout(()=>{vctx.drawImage(vid,0,0,A.W,A.H);drawBall();res()},40)};
+  vid.addEventListener('seeked',done);vid.currentTime=t;
+})}
+let seekBusy=false,pending=null;
+async function doSeek(i){if(seekBusy){pending=i;return}seekBusy=true;await seekTo(i);seekBusy=false;if(pending!=null){const p=pending;pending=null;doSeek(p)}}
+$('seek').oninput=e=>doSeek(+e.target.value);
+$('bBack').onclick=()=>{const s=$('seek');s.value=Math.max(0,+s.value-1);doSeek(+s.value)};
+$('bFwd').onclick=()=>{const s=$('seek');s.value=Math.min(+s.max,+s.value+1);doSeek(+s.value)};
+
+function drawBall(){if(!A.ball)return;vctx.strokeStyle='#7CFC9A';vctx.lineWidth=2;vctx.beginPath();vctx.arc(A.ball.x,A.ball.y,A.ball.d/2+4,0,7);vctx.stroke()}
+function toXY(e,cv){const r=cv.getBoundingClientRect(),ar=cv.width/cv.height;let w=r.width,h=r.height,ox=0,oy=0;
+  if(w/h>ar){const nw=h*ar;ox=(w-nw)/2;w=nw}else{const nh=w/ar;oy=(h-nh)/2;h=nh}
+  return[(e.clientX-r.left-ox)/w*cv.width,(e.clientY-r.top-oy)/h*cv.height]}
+view.addEventListener('pointerdown',e=>{
+  if(!A.W)return;const[x,y]=toXY(e,view);
+  const d=vctx.getImageData(0,0,A.W,A.H).data;lumFromRGBA(d,A.lum);
+  const b=measureBall(A.lum,A.W,A.H,x,y);
+  if(!b){say('No bright ball found there. Tap on the ball.','#ffb454');return}
+  A.ball=b;A.ref=A.lum.slice();A.t0=+$('seek').value;
+  vctx.putImageData(new ImageData(new Uint8ClampedArray(d),A.W,A.H),0,0);drawBall();
+  $('bGo').disabled=false;say('Ball locked (about '+b.d.toFixed(0)+' px). Press <b>Analyse</b>.');
+});
+
+$('bGo').onclick=async()=>{
+  if(!A.ball)return;
+  $('bGo').disabled=true;A.frames=[];A.pts=[];A.manual=[];
+  const F=fps(),ball=A.ball,thr=Math.max(120,ball.seedLum*0.7),d0=ball.d;
+  const area0=Math.PI*(d0/2)**2;
+  say('Analysing…');
+  await new Promise(res=>{
+    let idx=0,lastPF=null,gap=false,moved=false,lost=0,prev=null;
+    const startT=A.t0*A.fileDt;vid.currentTime=startT;vid.playbackRate=0.25;
+    const finish=()=>{vid.pause();res()};
+    const cb=(now,meta)=>{
+      if(meta.presentedFrames!=null){if(lastPF!=null&&meta.presentedFrames-lastPF>1)gap=true;lastPF=meta.presentedFrames}
+      vctx.drawImage(vid,0,0,A.W,A.H);const d=vctx.getImageData(0,0,A.W,A.H).data;lumFromRGBA(d,A.lum);
+      const t=idx/F;idx++;
+      const cands=detectBlobs(A.lum,A.ref,A.W,A.H,{thr,dthr:45,cell:12}).filter(c=>c.n>area0*0.12&&c.n<area0*12);
+      let best=null;
+      if(cands.length){
+        const ox=ball.x,oy=ball.y;
+        const ref=prev||{x:ox,y:oy};
+        best=cands.reduce((a,b)=>Math.hypot(a.x-ref.x,a.y-ref.y)<Math.hypot(b.x-ref.x,b.y-ref.y)?a:b);
+      }
+      if(!moved){
+        if(best&&Math.hypot(best.x-ball.x,best.y-ball.y)>d0*0.8){moved=true;A.pts=[{x:ball.x,y:ball.y,t:t-1/F}]}
+        else{if(idx>400)return finish();vid.requestVideoFrameCallback(cb);return}
+      }
+      if(best&&best.x>d0&&best.x<A.W-d0&&best.y>d0&&best.y<A.H-d0){
+        lost=0;prev=best;
+        // refine centre from bright pixels near blob
+        const R=d0*1.1;let sx=0,sy=0,n=0;
+        for(let y=Math.max(0,best.y-R|0);y<Math.min(A.H,best.y+R);y++)for(let x=Math.max(0,best.x-R|0);x<Math.min(A.W,best.x+R);x++)
+          if(A.lum[y*A.W+x]>=thr*0.9&&A.lum[y*A.W+x]-A.ref[y*A.W+x]>=30){sx+=x;sy+=y;n++}
+        const cx=n>6?sx/n:best.x,cy=n>6?sy/n:best.y;
+        const la=lineAngle(A.lum,A.W,A.H,cx,cy,d0*0.42);
+        const S=Math.round(d0*2.4),cv=document.createElement('canvas');cv.width=cv.height=S;
+        cv.getContext('2d').drawImage(view,cx-S/2,cy-S/2,S,S,0,0,S,S);
+        const streak=Math.max(best.bw,best.bh)/Math.max(1,Math.min(best.bw,best.bh));
+        A.frames.push({t,x:cx,y:cy,crop:cv,S,theta:la?la.theta:null,elong:la?la.elong:0,auto:la?la.theta:null,streak,bw:best.bw});
+        A.pts.push({x:cx,y:cy,t});
+        if(A.frames.length>=14)return finish();
+      } else {lost++;if(lost>=2&&A.frames.length>=2)return finish();if(lost>=6)return finish()}
+      if(vid.ended)return finish();
+      vid.requestVideoFrameCallback(cb);
+    };
+    vid.requestVideoFrameCallback(cb);
+    vid.play().catch(()=>res());
+    setTimeout(()=>{if(!vid.paused)finish()},25000);
+    A.gap=()=>gap;
+  });
+  vid.playbackRate=1;
+  await seekTo(A.t0);
+  render(true);$('bGo').disabled=false;
+};
+
+function dirSign(){if(A.pts.length<2)return 1;return Math.sign(A.pts[A.pts.length-1].x-A.pts[0].x)||1}
+function render(fresh){
+  const F=fps(),dir=dirSign(),fr=A.frames;
+  $('frameCard').style.display='block';
+  if(fresh)A.sel=fr.length?0:-1;
+  const sp=spinFromAngles(fr,F,dir);
+  const strip=$('strip');strip.innerHTML='';
+  fr.forEach((f,i)=>{const c=document.createElement('canvas');c.width=c.height=84;c.getContext('2d').drawImage(f.crop,0,0,84,84);
+    if(i===A.sel)c.classList.add('sel');c.onclick=()=>{A.sel=i;A.pend=null;render(false)};strip.appendChild(c)});
+  const tb=document.querySelector('#tbl tbody');tb.innerHTML='';
+  const good=[];
+  fr.forEach((f,i)=>{
+    const s=i>0?sp[i-1]:null;let q='ok',cls='ok';
+    if(f.theta==null){q='no line';cls='bd'}
+    else if(!A.manual[i]&&f.elong<1.8){q='faint';cls='wn'}
+    else if(f.streak>1.6){q='blurred';cls='wn'}
+    if(s&&s.alias){q+=' · aliasing?';cls='bd'}
+    if(s&&cls==='ok')good.push(s.rpm);
+    tb.insertAdjacentHTML('beforeend',`<tr><td>${i+1}</td><td>${f.theta!=null?(f.theta*180/Math.PI).toFixed(0):'–'}${A.manual[i]?' ✎':''}</td><td>${s?(s.d*180/Math.PI).toFixed(0):'–'}</td><td>${s?Math.round(s.rpm):'–'}</td><td class="${cls}">${q}</td></tr>`);
+  });
+  drawEd();
+  // result
+  const res=flight(A.pts,A.ball.d);A.flightRes=res;
+  $('resCard').style.display='block';
+  let h='';
+  const club=$('club').value;
+  const medRpm=median(good);
+  if(res){
+    const mph=res.speedMs*2.23694,model=estSpin(club,mph,res.launch);
+    const usedRpm=medRpm!=null&&medRpm>500?medRpm:model;
+    const f=sim(res.speedMs,Math.max(1,res.launch),usedRpm);
+    h+=`<div class="tile"><b>${(res.speedMs*3.6).toFixed(0)}</b><small>Ball speed km/h<br>${mph.toFixed(0)} mph</small></div>`;
+    h+=`<div class="tile"><b>${res.launch.toFixed(1)}°</b><small>Launch angle</small></div>`;
+    h+=medRpm!=null?`<div class="tile"><b>${Math.round(medRpm).toLocaleString()}</b><small>Backspin rpm (measured)</small></div>`:`<div class="tile est"><b>${Math.round(model).toLocaleString()}</b><small>Spin rpm (model; no good line)</small></div>`;
+    h+=`<div class="tile est"><b>${f.carry.toFixed(0)}</b><small>Carry m<br>${(f.carry*1.0936).toFixed(0)} yd</small></div>`;
+    h+=`<div class="tile est"><b>${(f.apex*3.28084).toFixed(0)}</b><small>Apex ft<br>${f.apex.toFixed(0)} m</small></div>`;
+    h+=`<div class="tile"><b>${Math.round(model).toLocaleString()}</b><small>Model spin for comparison</small></div>`;
+  } else h='<div class="note">Not enough frames of ball flight for speed and launch.</div>';
+  $('tiles').innerHTML=h;
+  let note=`${fr.length} frames used at ${F} fps. Spin is the median of ${good.length} clean frame pair${good.length===1?'':'s'}. `;
+  if(medRpm!=null&&medRpm<0)note+='Negative = topspin, or a wrong frame-rate setting. ';
+  if(A.gap&&A.gap())note+='Safari skipped some frames while playing, so check the numbers carefully. ';
+  if(medRpm==null)note+='No reliable mark reading: check the line is visible and the ball isn\'t smeared, or correct frames by hand below.';
+  $('resNote').textContent=note;
+}
+function drawEd(){
+  const c=$('ed'),g=c.getContext('2d');g.clearRect(0,0,300,300);
+  const f=A.frames[A.sel];if(!f)return;
+  g.imageSmoothingEnabled=false;g.drawImage(f.crop,0,0,300,300);
+  const line=(th,col)=>{g.strokeStyle=col;g.lineWidth=2;g.beginPath();const L=120;g.moveTo(150-Math.cos(th)*L,150-Math.sin(th)*L);g.lineTo(150+Math.cos(th)*L,150+Math.sin(th)*L);g.stroke()};
+  if(f.theta!=null)line(f.theta,A.manual[A.sel]?'#ffb454':'#7CFC9A');
+  (A.pend||[]).forEach(p=>{g.fillStyle='#ffb454';g.beginPath();g.arc(p[0],p[1],5,0,7);g.fill()});
+}
+$('ed').addEventListener('pointerdown',e=>{
+  const f=A.frames[A.sel];if(!f)return;const[x,y]=toXY(e,$('ed'));
+  A.pend=(A.pend||[]);A.pend.push([x,y]);
+  if(A.pend.length===2){const[a,b]=A.pend;let th=Math.atan2(b[1]-a[1],b[0]-a[0]);th=wrapHalf(th);f.theta=th;A.manual[A.sel]=true;A.pend=null;render(false)}
+  else drawEd();
+});
+$('bReset').onclick=()=>{const f=A.frames[A.sel];if(!f)return;f.theta=f.auto;A.manual[A.sel]=false;A.pend=null;render(false)};
+$('fps').onchange=()=>{if(A.frames.length)render(false)};
+$('club').onchange=()=>{if(A.frames.length)render(false)};
+$('bCsv').onclick=()=>{
+  const F=fps(),sp=spinFromAngles(A.frames,F,dirSign());
+  const rows=A.frames.map((f,i)=>[i+1,f.t.toFixed(5),f.x.toFixed(1),f.y.toFixed(1),f.theta!=null?(f.theta*180/Math.PI).toFixed(1):'',i>0&&sp[i-1]?Math.round(sp[i-1].rpm):''].join(','));
+  const b=new Blob(['frame,time_s,x_px,y_px,line_deg,backspin_rpm\n'+rows.join('\n')],{type:'text/csv'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='spin-frames.csv';a.click();
+};
+}
+if(typeof module!=='undefined')module.exports={detectBlobs,measureBall,lineAngle,wrapHalf,spinFromAngles,flight,sim,estSpin,median};
+</script>
+</body>
+</html>

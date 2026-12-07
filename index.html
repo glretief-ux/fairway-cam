@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1410">
+<title>Fairway Cam – Golf Shot Tracker</title>
+<style>
+:root{--bg:#0b1410;--card:#14221b;--line:#24382d;--ink:#eaf3ec;--mut:#8fa89a;--acc:#7CFC9A;--warn:#ffb454;--bad:#ff6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Verdana,sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 24px) env(safe-area-inset-left)}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px}
+h1{font-size:17px;margin:0;letter-spacing:.3px}
+h1 span{color:var(--acc)}
+#fps{font-size:12px;color:var(--mut)}
+#stage{position:relative;width:100%;background:#000;aspect-ratio:16/9;max-height:62vh;overflow:hidden;margin:0 auto}
+#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#ov{touch-action:none}
+#status{position:absolute;left:8px;right:8px;bottom:8px;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.62);font-size:14px;line-height:1.3;pointer-events:none}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .35s}
+.row{display:flex;gap:8px;padding:10px 14px;flex-wrap:wrap}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;flex:1;min-width:140px}
+.seg button{flex:1;padding:10px 6px;background:transparent;border:0;color:var(--mut);font-size:14px}
+.seg button.on{background:var(--acc);color:#04210f;font-weight:700}
+select,input[type=number]{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:15px;flex:1;min-width:110px}
+.btn{flex:1;padding:14px;border-radius:12px;border:0;font-size:16px;font-weight:700;background:var(--acc);color:#04210f}
+.btn.sec{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.4}
+.card{margin:6px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.card h2{font-size:13px;margin:0 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.8px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:#0f1b15;border-radius:10px;padding:10px 6px;text-align:center}
+.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.tile small{color:var(--mut);font-size:11px}
+.tile.est b{color:var(--warn)}
+.tag{font-size:10px;color:var(--warn);margin-left:3px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}
+#prof{width:100%;height:120px;display:block}
+.note{font-size:12px;color:var(--mut);line-height:1.45}
+.hint{font-size:13px;line-height:1.5;color:var(--mut)}
+details summary{cursor:pointer;color:var(--acc);font-size:14px;padding:4px 0}
+label.sl{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mut);width:100%}
+label.sl input{flex:1}
+</style>
+</head>
+<body>
+<header><h1>Fairway<span>Cam</span> · shot tracker</h1><div id="fps">camera off</div></header>
+<div style="padding:0 14px 6px;font-size:13px"><a href="spin.html" style="color:#7CFC9A">Spin lab: measure spin from a slo-mo clip →</a></div>
+
+<div id="stage">
+  <video id="v" playsinline muted autoplay></video>
+  <canvas id="ov"></canvas>
+  <div id="status">Tap <b>Start camera</b>.</div>
+  <div id="flash"></div>
+</div>
+
+<div class="row">
+  <button class="btn" id="bStart">Start camera</button>
+  <button class="btn sec" id="bArm" disabled>Arm shot</button>
+</div>
+
+<div class="row">
+  <div class="seg" id="segMode"><button data-v="side" class="on">Face-on</button><button data-v="rear">Behind</button></div>
+  <div class="seg" id="segHand"><button data-v="R" class="on">Right-hand</button><button data-v="L">Left-hand</button></div>
+</div>
+<div class="row">
+  <select id="club"></select>
+  <div class="seg" id="segUnits"><button data-v="metric" class="on">km/h · m</button><button data-v="imp">mph · yd</button></div>
+</div>
+<div class="row" id="rearRow" style="display:none">
+  <input type="number" id="assumedLaunch" step="0.5" min="2" max="50" placeholder="Launch angle °">
+  <div class="note" style="flex:2;min-width:180px">Behind view can't see launch angle. Enter it (or take a face-on shot first and it fills in).</div>
+</div>
+
+<div class="card" id="resCard" style="display:none">
+  <h2>Last shot <span id="resMode"></span></h2>
+  <div class="grid" id="tiles"></div>
+  <canvas id="prof" style="margin-top:10px"></canvas>
+  <div class="note" id="resNote" style="margin-top:6px"></div>
+</div>
+
+<div class="card">
+  <h2>Session</h2>
+  <table id="hist"><thead><tr><th>#</th><th>Club</th><th id="hSpd">Speed</th><th>Launch</th><th>Dir</th><th>Spin~</th><th id="hCar">Carry~</th></tr></thead><tbody></tbody></table>
+  <div class="row" style="padding:10px 0 0"><button class="btn sec" id="bCsv">Export CSV</button><button class="btn sec" id="bClear">Clear</button></div>
+</div>
+
+<div class="card">
+  <details open><summary>Setup guide</summary>
+  <div class="hint">
+  <b>Face-on</b> (best accuracy): phone on a tripod ~2.5–4 m from the ball, level, ball near the side of the frame you hit toward, shot travelling across the screen. Landscape. Keep the camera square to the target line.<br>
+  <b>Behind</b>: tripod ~2 m behind the ball on the target line, for start direction and draw/fade.<br>
+  Bright, even light and a contrasting background (dark mat or turf) help a lot. A white ball is detected as a bright moving blob.<br><br>
+  1. Start camera → 2. tap the ball → check the circle fits → 3. Arm shot → hit.
+  </div></details>
+  <details><summary>Tuning</summary>
+  <div class="row" style="padding:6px 0">
+  <label class="sl">Brightness cut-off <input type="range" id="thr" min="120" max="245" value="170"><span id="thrV">170</span></label>
+  <label class="sl">Ball size (px) <input type="range" id="dia" min="3" max="40" step="0.5" value="8"><span id="diaV">8</span></label>
+  </div></details>
+  <details><summary>What is measured vs estimated</summary>
+  <div class="note">
+  <b>Measured from video:</b> ball speed, launch angle (face-on), start direction and curve (behind), shot trace.<br>
+  <b>Estimated (orange):</b> spin rate, carry, apex. A phone can't see spin at normal frame rates. Spin is modelled from club, speed and launch angle. Club path and face angle can't be measured from ball flight alone; the curve and start direction are shown instead.<br>
+  Accuracy depends on the frame rate Safari gives you (shown top right). More frames of ball flight = better numbers.
+  </div></details>
+</div>
+
+<script>
+'use strict';
+/* ================= pure logic (testable) ================= */
+const BALL_MM = 42.67;
+const CLUBS = {
+  'Driver':{loft:10.9,launch:10.9,spin:2686,speed:167},
+  '3 Wood':{loft:15,launch:9.2,spin:3655,speed:158},
+  '5 Iron':{loft:27,launch:12.1,spin:5280,speed:132},
+  '7 Iron':{loft:34,launch:16.3,spin:7097,speed:120},
+  '9 Iron':{loft:42,launch:20.4,spin:8647,speed:102},
+  'Pitching Wedge':{loft:46,launch:24.2,spin:9304,speed:94},
+  'Sand Wedge':{loft:56,launch:28,spin:10200,speed:83}
+};
+function lumFromRGBA(d,out){for(let i=0,j=0;j<out.length;i+=4,j++)out[j]=(d[i]*77+d[i+1]*151+d[i+2]*28)>>8}
+
+function detectBlob(lum,ref,W,H,o){
+  const cell=o.cell||8,cw=Math.ceil(W/cell),ch=Math.ceil(H/cell);
+  const cnt=new Uint16Array(cw*ch),sx=new Float64Array(cw*ch),sy=new Float64Array(cw*ch);
+  for(let y=0;y<H;y++){const row=y*W,cy=(y/cell|0)*cw;
+    for(let x=0;x<W;x++){const i=row+x,l=lum[i];
+      if(l>=o.thr&&l-ref[i]>=o.dthr){const c=cy+(x/cell|0);cnt[c]++;sx[c]+=x;sy[c]+=y}}}
+  const seen=new Uint8Array(cw*ch);let best=null;
+  for(let c0=0;c0<cnt.length;c0++){
+    if(!cnt[c0]||seen[c0])continue;
+    const st=[c0];seen[c0]=1;let n=0,X=0,Y=0,minx=1e9,maxx=-1,miny=1e9,maxy=-1;
+    while(st.length){const c=st.pop();n+=cnt[c];X+=sx[c];Y+=sy[c];
+      const cx=c%cw,cy=(c/cw)|0;
+      if(cx<minx)minx=cx;if(cx>maxx)maxx=cx;if(cy<miny)miny=cy;if(cy>maxy)maxy=cy;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        const nx=cx+dx,ny=cy+dy;if(nx<0||ny<0||nx>=cw||ny>=ch)continue;
+        const k=ny*cw+nx;if(cnt[k]&&!seen[k]){seen[k]=1;st.push(k)}}}
+    if(!best||n>best.n)best={n,x:X/n,y:Y/n,bw:(maxx-minx+1)*cell,bh:(maxy-miny+1)*cell};
+  }
+  return best&&best.n>=(o.minPx||5)?best:null;
+}
+
+function measureBall(lum,W,H,tx,ty){
+  let sx=tx|0,sy=ty|0,bl=0;
+  for(let y=Math.max(0,sy-12);y<Math.min(H,sy+13);y++)for(let x=Math.max(0,sx-12);x<Math.min(W,sx+13);x++){
+    const l=lum[y*W+x];if(l>bl){bl=l;sx=x;sy=y}}
+  if(bl<110)return null;
+  const th=bl*0.78,R=40,seen=new Set([sy*W+sx]),st=[[sx,sy]];
+  let n=0,X=0,Y=0,x0=1e9,x1=-1,y0=1e9,y1=-1;
+  while(st.length){const [x,y]=st.pop();n++;X+=x;Y+=y;
+    if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;
+      if(Math.abs(nx-sx)>R||Math.abs(ny-sy)>R)continue;
+      const k=ny*W+nx;if(seen.has(k))continue;seen.add(k);
+      if(lum[k]>=th)st.push([nx,ny]);}}
+  if(n<4)return null;
+  const d=Math.max(3,((x1-x0+1)+(y1-y0+1))/2);
+  return{x:X/n,y:Y/n,d,seedLum:bl};
+}
+
+function sim(v,launchDeg,rpm){
+  const m=.04593,r=.02135,A=Math.PI*r*r,rho=1.19,g=9.81,dt=.01;
+  let w=rpm*2*Math.PI/60,a=launchDeg*Math.PI/180,vx=v*Math.cos(a),vy=v*Math.sin(a),x=0,y=0,t=0,apex=0;
+  const pts=[[0,0]];
+  while(t<14){
+    const sp=Math.hypot(vx,vy),s=r*w/Math.max(sp,1);
+    const cd=0.21+0.0025*Math.max(0,70-sp),cl=Math.min(.25,1.5*s);
+    const k=.5*rho*A*sp/m;
+    const ax=-cd*k*vx-cl*k*vy, ay=-g-cd*k*vy+cl*k*vx;
+    const px=x,py=y;
+    vx+=ax*dt;vy+=ay*dt;x+=vx*dt;y+=vy*dt;t+=dt;w*=Math.exp(-dt/25);
+    if(y>apex)apex=y;
+    if(y<0){const f=py/(py-y||1);const cx=px+(x-px)*f;pts.push([cx,0]);
+      return{carry:cx,apex,time:t,land:Math.atan2(-vy,vx)*180/Math.PI,pts}}
+    if(pts.length%5===0)pts.push([x,y]);
+  }
+  return{carry:x,apex,time:t,land:0,pts};
+}
+function estSpin(club,speedMph,launch){
+  const c=CLUBS[club];
+  return Math.max(1500,c.spin*(speedMph/c.speed)*(1+0.035*(launch-c.launch)));
+}
+
+/* pts: [{x,y,t}] with pts[0] = ball origin (t = last frame before trigger) */
+function analyseSide(pts,ballPx,club){
+  if(pts.length<3)return null;
+  const mpp=BALL_MM/1000/ballPx; // m per px at ball plane
+  const o=pts[0],p=pts.slice(1);
+  const dir=Math.sign(p[p.length-1].x-o.x)||1;
+  // speed from consecutive detections (skip origin: its time is uncertain)
+  const sp=[];
+  for(let i=1;i<p.length&&sp.length<3;i++){
+    const dt=p[i].t-p[i-1].t;if(dt<=0)continue;
+    sp.push(Math.hypot(p[i].x-p[i-1].x,p[i].y-p[i-1].y)*mpp/dt);
+  }
+  if(!sp.length)return null;
+  const v2d=sp.reduce((a,b)=>a+b,0)/sp.length; // m/s along image plane
+  // launch: slope through origin of first up-to-3 detections
+  let sxx=0,sxy=0;
+  for(const q of p.slice(0,3)){const dx=(q.x-o.x)*dir,dy=-(q.y-o.y);sxx+=dx*dx;sxy+=dx*dy}
+  const launch=Math.atan2(sxy,sxx)*180/Math.PI;
+  const speed3d=v2d; // camera square to target line: image-plane speed ≈ 3D speed
+  const speedMph=speed3d*2.23694;
+  const rpm=estSpin(club,speedMph,launch);
+  const f=sim(speed3d,Math.max(1,launch),rpm);
+  return{dir,speedMs:speed3d,speedMph,launch,rpm,carry:f.carry,apex:f.apex,time:f.time,land:f.land,flight:f.pts,nPts:p.length};
+}
+function azAt(q,o,tanL){const dx=q.x-o.x,dy=o.y-q.y; if(dy<=2)return null;
+  const r=Math.min(1,Math.abs(tanL*dx/dy));return Math.sign(dx)*Math.asin(r)*180/Math.PI}
+function analyseRear(pts,launchDeg,hand){
+  if(pts.length<3)return null;
+  const o=pts[0],p=pts.slice(1),tanL=Math.tan(launchDeg*Math.PI/180);
+  const a0=azAt(p[0],o,tanL),a1=azAt(p[p.length-1],o,tanL);
+  if(a0==null||a1==null)return null;
+  const start=(a0*(p.length>2?0.5:1)+(p.length>2?azAt(p[1],o,tanL)??a0:a0)*(p.length>2?0.5:0));
+  const curve=a1-a0; // + = drifting right
+  const rh=hand==='R';
+  let shape='Straight';
+  if(Math.abs(curve)>=1.2){const right=curve>0;
+    shape=(right===rh?(Math.abs(curve)>4?'Slice':'Fade'):(Math.abs(curve)>4?'Hook':'Draw'))}
+  return{start,curve,shape,nPts:p.length};
+}
+
+/* ================= app ================= */
+if(typeof document!=='undefined'){
+const $=id=>document.getElementById(id);
+const v=$('v'),ov=$('ov'),octx=ov.getContext('2d'),pc=document.createElement('canvas'),pctx=pc.getContext('2d',{willReadFrequently:true});
+const A={mode:'side',hand:'R',units:'metric',state:'off',W:640,H:360,lum:null,ref:null,ball:null,ballCount0:0,
+  pts:[],lastT:null,dts:[],fpsMed:1/30,trigFrames:0,missed:0,trigT:0,snap:null,shots:[],stream:null,lastLaunch:null,frames:0,fpsT:0,fpsN:0};
+try{A.shots=JSON.parse(localStorage.getItem('gt_shots')||'[]')}catch(e){}
+
+const clubSel=$('club');Object.keys(CLUBS).forEach(k=>{const o=document.createElement('option');o.textContent=k;if(k==='7 Iron')o.selected=true;clubSel.appendChild(o)});
+function seg(id,key,cb){const el=$(id);el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  [...el.children].forEach(x=>x.classList.toggle('on',x===b));A[key]=b.dataset.v;cb&&cb()})}
+seg('segMode','mode',()=>{$('rearRow').style.display=A.mode==='rear'?'flex':'none';say(A.mode==='rear'?'Behind view: tap the ball, then Arm.':'Face-on view: tap the ball, then Arm.')});
+seg('segHand','hand');seg('segUnits','units',()=>{renderHist();if(A.last)showResult(A.last)});
+$('thr').oninput=e=>{$('thrV').textContent=e.target.value};
+$('dia').oninput=e=>{$('diaV').textContent=e.target.value;if(A.ball){A.ball.d=+e.target.value;drawOverlay()}};
+
+function say(t,c){const s=$('status');s.innerHTML=t;s.style.color=c||''}
+function beep(f=880,d=.12){try{const c=beep.c||(beep.c=new (window.AudioContext||window.webkitAudioContext)());const o=c.createOscillator(),g=c.createGain();o.frequency.value=f;o.connect(g);g.connect(c.destination);g.gain.value=.15;o.start();o.stop(c.currentTime+d)}catch(e){}}
+
+async function startCam(){
+  try{
+    const base={facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}};
+    let s;
+    try{s=await navigator.mediaDevices.getUserMedia({video:{...base,frameRate:{ideal:240}},audio:false})}
+    catch(e){s=await navigator.mediaDevices.getUserMedia({video:base,audio:false})}
+    A.stream=s;v.srcObject=s;await v.play();
+    const tr=s.getVideoTracks()[0];
+    try{const cap=tr.getCapabilities&&tr.getCapabilities();
+      if(cap&&cap.frameRate&&cap.frameRate.max>30)await tr.applyConstraints({frameRate:{ideal:cap.frameRate.max}})}catch(e){}
+    try{if(navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}
+    await new Promise(r=>{if(v.videoWidth)r();else v.onloadedmetadata=r});
+    const sc=640/Math.max(v.videoWidth,v.videoHeight);
+    A.W=Math.round(v.videoWidth*sc);A.H=Math.round(v.videoHeight*sc);pc.width=A.W;pc.height=A.H;ov.width=A.W;ov.height=A.H;
+    $('stage').style.aspectRatio=v.videoWidth+'/'+v.videoHeight;
+    A.lum=new Uint8Array(A.W*A.H);A.state='live';$('bArm').disabled=true;$('bStart').textContent='Camera on';$('bStart').disabled=true;
+    say('Tap the ball in the picture.');loop();
+  }catch(e){say('Camera error: '+(e.message||e)+'<br>Open this page over <b>https</b> and allow camera access.','#ff6b6b')}
+}
+$('bStart').onclick=startCam;
+
+ov.addEventListener('pointerdown',e=>{
+  if(A.state==='off'||A.state==='tracking')return;
+  const r=ov.getBoundingClientRect(),ar=A.W/A.H;let w=r.width,h=r.height,ox=0,oy=0;
+  if(w/h>ar){const nw=h*ar;ox=(w-nw)/2;w=nw}else{const nh=w/ar;oy=(h-nh)/2;h=nh}
+  const x=(e.clientX-r.left-ox)/w*A.W,y=(e.clientY-r.top-oy)/h*A.H;
+  pctx.drawImage(v,0,0,A.W,A.H);const d=pctx.getImageData(0,0,A.W,A.H).data;lumFromRGBA(d,A.lum);
+  const b=measureBall(A.lum,A.W,A.H,x,y);
+  if(!b){say('No bright ball found there. Tap closer to the ball, or lower the brightness cut-off.','#ffb454');return}
+  A.ball=b;$('dia').value=Math.min(40,Math.max(3,b.d));$('dia').oninput({target:$('dia')});
+  A.state='live';$('bArm').disabled=false;
+  say('Ball locked (about '+b.d.toFixed(1)+' px wide). Adjust <i>Ball size</i> under Tuning if the circle is off, then <b>Arm shot</b>.');
+  drawOverlay();
+});
+
+$('bArm').onclick=()=>{
+  if(!A.ball)return;
+  pctx.drawImage(v,0,0,A.W,A.H);const img=pctx.getImageData(0,0,A.W,A.H);
+  lumFromRGBA(img.data,A.lum);A.ref=A.lum.slice();A.snap=img;
+  A.ballThr=Math.max(+$('thr').value*0.9,A.ball.seedLum*0.75);
+  A.ballCount0=ballCount();
+  if(A.ballCount0<4){say('Ball not bright enough. Lower the brightness cut-off and re-tap.','#ffb454');return}
+  A.pts=[];A.state='armed';A.trigFrames=0;A.missed=0;$('resCard')&&0;
+  say('<b>Armed.</b> Hit when ready.');beep(660,.08);drawOverlay();
+};
+
+function ballCount(){
+  const b=A.ball,R=Math.max(6,b.d*1.2),x0=Math.max(0,b.x-R|0),x1=Math.min(A.W-1,b.x+R|0),y0=Math.max(0,b.y-R|0),y1=Math.min(A.H-1,b.y+R|0);
+  let n=0;for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)if(A.lum[y*A.W+x]>=A.ballThr)n++;return n;
+}
+
+function loop(){
+  const cb=(now,meta)=>{process(meta&&meta.captureTime||meta&&meta.expectedDisplayTime||now);next()};
+  const next=()=>{if(A.state==='off')return;v.requestVideoFrameCallback?v.requestVideoFrameCallback(cb):requestAnimationFrame(t=>cb(t))};
+  next();
+}
+function frameTime(t){
+  if(A.lastT==null){A.lastT=t;A.tIdx=0;A.tAbs=0;return 0}
+  const dt=(t-A.lastT)/1000;A.lastT=t;
+  if(dt>0&&dt<.2){A.dts.push(dt);if(A.dts.length>40)A.dts.shift();
+    const s=[...A.dts].sort((a,b)=>a-b);A.fpsMed=s[s.length>>1]}
+  const n=Math.max(1,Math.round(dt/A.fpsMed));A.tAbs+=n*A.fpsMed;return A.tAbs;
+}
+function process(tms){
+  const t=frameTime(tms);
+  A.fpsN++;if(!A.fpsT)A.fpsT=performance.now();
+  const el=performance.now()-A.fpsT;if(el>1000){$('fps').textContent=(A.fpsN*1000/el).toFixed(0)+' fps';A.fpsN=0;A.fpsT=performance.now()}
+  if(A.state!=='armed'&&A.state!=='tracking')return;
+  pctx.drawImage(v,0,0,A.W,A.H);const img=pctx.getImageData(0,0,A.W,A.H);lumFromRGBA(img.data,A.lum);
+  const thr=+$('thr').value;
+  if(A.state==='armed'){
+    const c=ballCount();
+    if(c<A.ballCount0*0.4){A.trigFrames++}else A.trigFrames=0;
+    if(A.trigFrames>=1){
+      A.state='tracking';A.trigT=t;A.missed=0;
+      A.pts=[{x:A.ball.x,y:A.ball.y,t:t-A.fpsMed}];
+      A.detectOnThis=true;
+    } else {A.prevT=t;return}
+  }
+  // tracking
+  const b=detectBlob(A.lum,A.ref,A.W,A.H,{thr,dthr:45,cell:8,minPx:Math.max(4,A.ball.d*A.ball.d*0.15)});
+  if(b){
+    const last=A.pts[A.pts.length-1];
+    if(A.pts.length===1||Math.hypot(b.x-last.x,b.y-last.y)>2){A.pts.push({x:b.x,y:b.y,t});A.missed=0}
+  } else A.missed++;
+  drawOverlay();
+  const n=A.pts.length-1;
+  if(n>=10||(n>=2&&A.missed>=3)||(t-A.trigT>1.2)||(n<2&&A.missed>=6)){finishShot()}
+}
+function finishShot(){
+  A.state='live';
+  const n=A.pts.length-1;
+  if(n<2){
+    // ball still there? false trigger -> re-arm
+    pctx.drawImage(v,0,0,A.W,A.H);const img=pctx.getImageData(0,0,A.W,A.H);lumFromRGBA(img.data,A.lum);
+    if(ballCount()>=A.ballCount0*0.6){say('False trigger. Re-armed.');A.state='armed';A.trigFrames=0;return}
+    say('Ball moved but only '+n+' frame(s) caught. Move the phone back a little, add light, or lower the brightness cut-off. Then re-tap the ball and Arm.','#ffb454');
+    $('bArm').disabled=false;return;
+  }
+  const club=clubSel.value;let r=null;
+  if(A.mode==='side'){
+    r=analyseSide(A.pts,A.ball.d,club);
+    if(r)A.lastLaunch=r.launch;
+  } else {
+    const L=+$('assumedLaunch').value||A.lastLaunch||CLUBS[club].launch;
+    r=analyseRear(A.pts,L,A.hand);if(r)r.assumedLaunch=L;
+  }
+  if(!r){say('Could not compute that shot. Try again.','#ffb454');$('bArm').disabled=false;return}
+  r.mode=A.mode;r.club=club;r.ts=Date.now();r.path=A.pts.map(p=>[+(p.x/A.W).toFixed(4),+(p.y/A.H).toFixed(4)]);
+  A.last=r;A.shots.push({mode:r.mode,club,speedMs:r.speedMs||null,launch:r.launch??null,start:r.start??null,curve:r.curve??null,shape:r.shape||null,rpm:r.rpm||null,carry:r.carry||null,apex:r.apex||null,ts:r.ts});
+  try{localStorage.setItem('gt_shots',JSON.stringify(A.shots.slice(-300)))}catch(e){}
+  beep(1040,.15);$('flash').style.opacity=.5;setTimeout(()=>$('flash').style.opacity=0,120);
+  showResult(r);renderHist();drawOverlay(true);
+  say('Shot captured ('+r.nPts+' frames). Tap <b>Arm shot</b> for the next one.');
+  $('bArm').disabled=false;
+}
+$('bArm').addEventListener('click',()=>{A.traceKeep=false});
+
+/* ---------- units & display ---------- */
+const U=()=>A.units==='metric'?{spd:'km/h',dst:'m',h:'m',sp:ms=>ms*3.6,d:m=>m,hh:m=>m}:{spd:'mph',dst:'yd',h:'ft',sp:ms=>ms*2.23694,d:m=>m*1.09361,hh:m=>m*3.28084};
+function tile(val,lab,est){return `<div class="tile${est?' est':''}"><b>${val}</b><small>${lab}${est?'<span class="tag">est.</span>':''}</small></div>`}
+function showResult(r){
+  const u=U();$('resCard').style.display='block';$('resMode').textContent='· '+(r.mode==='side'?'face-on':'behind')+' · '+r.club;
+  let h='';
+  if(r.mode==='side'){
+    h+=tile(u.sp(r.speedMs).toFixed(0),'Ball speed '+u.spd);
+    h+=tile(r.launch.toFixed(1)+'°','Launch angle');
+    h+=tile(Math.round(r.rpm).toLocaleString(),'Backspin rpm',1);
+    h+=tile(u.d(r.carry).toFixed(0),'Carry '+u.dst,1);
+    h+=tile(u.hh(r.apex).toFixed(0),'Apex '+u.h,1);
+    h+=tile(r.land.toFixed(0)+'°','Landing angle',1);
+  } else {
+    const s=r.start;h+=tile(Math.abs(s).toFixed(1)+'° '+(Math.abs(s)<.3?'':s>0?'R':'L'),'Start direction');
+    h+=tile((r.curve>0?'+':'')+r.curve.toFixed(1)+'°','Curve');
+    h+=tile(r.shape,'Shot shape');
+  }
+  $('tiles').innerHTML=h;
+  $('resNote').textContent=r.mode==='side'
+    ?'Speed and launch are measured from '+r.nPts+' video frames. Spin, carry, apex and landing angle are modelled from club, speed and launch (orange).'
+    :'Direction uses an assumed launch angle of '+(r.assumedLaunch||0).toFixed(1)+'°. Curve is the change in start line over the tracked frames.';
+  drawProfile(r);
+}
+function drawProfile(r){
+  const c=$('prof'),dpr=window.devicePixelRatio||1;c.width=c.clientWidth*dpr;c.height=120*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);
+  const w=c.clientWidth,h=120;g.clearRect(0,0,w,h);
+  if(r.mode!=='side'){
+    g.strokeStyle='#24382d';g.beginPath();g.moveTo(w/2,10);g.lineTo(w/2,h-10);g.stroke();
+    g.strokeStyle='#7CFC9A';g.lineWidth=3;g.beginPath();const sc=Math.min(8,40/(Math.max(.5,Math.abs(r.curve))+Math.abs(r.start)));
+    const x0=w/2,y0=h-10;for(let i=0;i<=20;i++){const f=i/20;const az=r.start+r.curve*f*f;const x=x0+Math.sin(az*Math.PI/180)*f*(h-20)*3.0*(1+f*0)+0;const y=y0-f*(h-20);i?g.lineTo(x,y):g.moveTo(x,y)}
+    g.stroke();g.fillStyle='#8fa89a';g.font='11px sans-serif';g.fillText('top-down sketch (not to scale)',8,12);return;
+  }
+  const u=U(),pts=r.flight,maxX=Math.max(...pts.map(p=>p[0])),maxY=Math.max(8,r.apex);
+  const sx=(w-20)/maxX,sy=Math.min((h-24)/maxY,sx*1.0*3);
+  g.strokeStyle='#24382d';g.beginPath();g.moveTo(10,h-10);g.lineTo(w-10,h-10);g.stroke();
+  g.strokeStyle='#ffb454';g.lineWidth=3;g.beginPath();pts.forEach((p,i)=>{const x=10+p[0]*sx,y=h-10-p[1]*sy;i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
+  g.fillStyle='#8fa89a';g.font='11px sans-serif';g.fillText('estimated flight profile · carry '+u.d(r.carry).toFixed(0)+' '+u.dst+', apex '+u.hh(r.apex).toFixed(0)+' '+u.h,8,12);
+}
+function renderHist(){
+  const u=U();$('hSpd').textContent=u.spd;$('hCar').textContent='Carry~ '+u.dst;
+  const rows=A.shots.slice(-12).reverse().map((s,i)=>{const n=A.shots.length-i;
+    return `<tr><td>${n}</td><td>${s.club.replace(' Iron','i').replace('Pitching Wedge','PW').replace('Sand Wedge','SW').replace(' Wood','W')}</td><td>${s.speedMs?u.sp(s.speedMs).toFixed(0):'–'}</td><td>${s.launch!=null?s.launch.toFixed(1)+'°':'–'}</td><td>${s.start!=null?(s.start>0?'R':'L')+Math.abs(s.start).toFixed(1)+'° '+(s.shape||''):'–'}</td><td>${s.rpm?Math.round(s.rpm):'–'}</td><td>${s.carry?u.d(s.carry).toFixed(0):'–'}</td></tr>`}).join('');
+  document.querySelector('#hist tbody').innerHTML=rows||'<tr><td colspan="7" style="text-align:center;color:#8fa89a">No shots yet</td></tr>';
+}
+$('bCsv').onclick=()=>{
+  const hdr='shot,time,mode,club,ball_speed_kmh,launch_deg,start_dir_deg,curve_deg,shape,spin_est_rpm,carry_est_m,apex_est_m';
+  const rows=A.shots.map((s,i)=>[i+1,new Date(s.ts).toISOString(),s.mode,s.club,s.speedMs?(s.speedMs*3.6).toFixed(1):'',s.launch!=null?s.launch.toFixed(2):'',s.start!=null?s.start.toFixed(2):'',s.curve!=null?s.curve.toFixed(2):'',s.shape||'',s.rpm?Math.round(s.rpm):'',s.carry?s.carry.toFixed(1):'',s.apex?s.apex.toFixed(1):''].join(','));
+  const b=new Blob([hdr+'\n'+rows.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='golf-shots.csv';a.click();
+};
+$('bClear').onclick=()=>{if(confirm('Clear all shots?')){A.shots=[];localStorage.removeItem('gt_shots');renderHist()}};
+
+function drawOverlay(final){
+  octx.clearRect(0,0,A.W,A.H);
+  if(A.ball){octx.strokeStyle=A.state==='armed'?'#ffb454':'#7CFC9A';octx.lineWidth=2;octx.beginPath();octx.arc(A.ball.x,A.ball.y,A.ball.d/2+3,0,7);octx.stroke()}
+  if(A.pts.length>1){
+    octx.strokeStyle='#ff4d6d';octx.lineWidth=3;octx.beginPath();A.pts.forEach((p,i)=>i?octx.lineTo(p.x,p.y):octx.moveTo(p.x,p.y));octx.stroke();
+    octx.fillStyle='#fff';A.pts.slice(1).forEach(p=>{octx.beginPath();octx.arc(p.x,p.y,3,0,7);octx.fill()});
+  }
+}
+renderHist();
+if(!navigator.mediaDevices)say('This browser has no camera access. Open over https in Safari.','#ff6b6b');
+}
+
+if(typeof module!=='undefined')module.exports={detectBlob,measureBall,sim,estSpin,analyseSide,analyseRear,CLUBS,lumFromRGBA};
+</script>
+</body>
+</html>
