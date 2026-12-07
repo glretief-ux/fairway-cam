@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Fairway Cam – Spin Lab</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="core.js"></script>
 <style>
 :root{--bg:#0b1410;--card:#14221b;--line:#24382d;--ink:#eaf3ec;--mut:#8fa89a;--acc:#7CFC9A;--warn:#ffb454;--bad:#ff6b6b}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -96,8 +99,7 @@ details summary{cursor:pointer;color:var(--acc);font-size:14px;padding:4px 0}
 
 <script>
 'use strict';
-const BALL_MM=42.67;
-const CLUBS={'Driver':{launch:10.9,spin:2686,speed:167},'3 Wood':{launch:9.2,spin:3655,speed:158},'5 Iron':{launch:12.1,spin:5280,speed:132},'7 Iron':{launch:16.3,spin:7097,speed:120},'9 Iron':{launch:20.4,spin:8647,speed:102},'Pitching Wedge':{launch:24.2,spin:9304,speed:94},'Sand Wedge':{launch:28,spin:10200,speed:83}};
+const {BALL_MM,CLUBS,estSpin,sim}=(typeof Core!=='undefined'?Core:require('./core.js'));
 function lumFromRGBA(d,out){for(let i=0,j=0;j<out.length;i+=4,j++)out[j]=(d[i]*77+d[i+1]*151+d[i+2]*28)>>8}
 
 function detectBlobs(lum,ref,W,H,o){
@@ -167,17 +169,6 @@ function spinFromAngles(thetas,fps,dir){ // thetas: array of {theta,ok}; returns
   return out;
 }
 function median(a){const s=a.slice().sort((x,y)=>x-y);return s.length?(s.length%2?s[s.length>>1]:(s[s.length/2-1]+s[s.length/2])/2):null}
-function sim(v,launchDeg,rpm){
-  const m=.04593,r=.02135,A=Math.PI*r*r,rho=1.19,g=9.81,dt=.01;
-  let w=rpm*2*Math.PI/60,a=launchDeg*Math.PI/180,vx=v*Math.cos(a),vy=v*Math.sin(a),x=0,y=0,t=0,apex=0;
-  while(t<14){const sp=Math.hypot(vx,vy),s=r*w/Math.max(sp,1);
-    const cd=0.21+0.0025*Math.max(0,70-sp),cl=Math.min(.25,1.5*s),k=.5*rho*A*sp/m;
-    const ax=-cd*k*vx-cl*k*vy,ay=-g-cd*k*vy+cl*k*vx,px=x,py=y;
-    vx+=ax*dt;vy+=ay*dt;x+=vx*dt;y+=vy*dt;t+=dt;w*=Math.exp(-dt/25);if(y>apex)apex=y;
-    if(y<0){const f=py/(py-y||1);return{carry:px+(x-px)*f,apex,time:t}}}
-  return{carry:x,apex,time:t};
-}
-function estSpin(club,mph,launch){const c=CLUBS[club];return Math.max(1500,c.spin*(mph/c.speed)*(1+0.035*(launch-c.launch)))}
 /* pts: [{x,y,t}] pts[0]=origin(at rest); speed from consecutive detections */
 function flight(pts,ballPx){
   if(pts.length<3)return null;
@@ -357,6 +348,7 @@ $('ed').addEventListener('pointerdown',e=>{
   else drawEd();
 });
 $('bReset').onclick=()=>{const f=A.frames[A.sel];if(!f)return;f.theta=f.auto;A.manual[A.sel]=false;A.pend=null;render(false)};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 $('fps').onchange=()=>{if(A.frames.length)render(false)};
 $('club').onchange=()=>{if(A.frames.length)render(false)};
 $('bCsv').onclick=()=>{
@@ -366,7 +358,7 @@ $('bCsv').onclick=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='spin-frames.csv';a.click();
 };
 }
-if(typeof module!=='undefined')module.exports={detectBlobs,measureBall,lineAngle,wrapHalf,spinFromAngles,flight,sim,estSpin,median};
+if(typeof module!=='undefined')module.exports={detectBlobs,measureBall,lineAngle,wrapHalf,spinFromAngles,flight,median};
 </script>
 </body>
 </html>

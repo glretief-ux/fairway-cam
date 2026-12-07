@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b1410">
 <title>Fairway Cam – Golf Shot Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="core.js"></script>
 <style>
 :root{--bg:#0b1410;--card:#14221b;--line:#24382d;--ink:#eaf3ec;--mut:#8fa89a;--acc:#7CFC9A;--warn:#ffb454;--bad:#ff6b6b}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -86,6 +89,13 @@ label.sl input{flex:1}
   <div class="note" id="resNote" style="margin-top:6px"></div>
 </div>
 
+<div class="card" id="c3d" style="display:none">
+  <h2>3D flight <span class="tag">estimated</span></h2>
+  <canvas id="f3d" style="width:100%;height:250px;display:block"></canvas>
+  <div class="row" style="padding:8px 0 0"><label class="sl">Sidespin <input type="range" id="sspin" min="-3000" max="3000" step="50" value="0"><span id="sspinV">0</span></label></div>
+  <div class="note" id="n3d" style="margin-top:4px"></div>
+</div>
+
 <div class="card">
   <h2>Session</h2>
   <table id="hist"><thead><tr><th>#</th><th>Club</th><th id="hSpd">Speed</th><th>Launch</th><th>Dir</th><th>Spin~</th><th id="hCar">Carry~</th></tr></thead><tbody></tbody></table>
@@ -116,25 +126,16 @@ label.sl input{flex:1}
 <script>
 'use strict';
 /* ================= pure logic (testable) ================= */
-const BALL_MM = 42.67;
-const CLUBS = {
-  'Driver':{loft:10.9,launch:10.9,spin:2686,speed:167},
-  '3 Wood':{loft:15,launch:9.2,spin:3655,speed:158},
-  '5 Iron':{loft:27,launch:12.1,spin:5280,speed:132},
-  '7 Iron':{loft:34,launch:16.3,spin:7097,speed:120},
-  '9 Iron':{loft:42,launch:20.4,spin:8647,speed:102},
-  'Pitching Wedge':{loft:46,launch:24.2,spin:9304,speed:94},
-  'Sand Wedge':{loft:56,launch:28,spin:10200,speed:83}
-};
+const {BALL_MM,CLUBS,estSpin,sim,sim3d,BallKalman,sidespinFromCurve}=(typeof Core!=='undefined'?Core:require('./core.js'));
 function lumFromRGBA(d,out){for(let i=0,j=0;j<out.length;i+=4,j++)out[j]=(d[i]*77+d[i+1]*151+d[i+2]*28)>>8}
 
-function detectBlob(lum,ref,W,H,o){
+function detectBlobs(lum,ref,W,H,o){
   const cell=o.cell||8,cw=Math.ceil(W/cell),ch=Math.ceil(H/cell);
   const cnt=new Uint16Array(cw*ch),sx=new Float64Array(cw*ch),sy=new Float64Array(cw*ch);
   for(let y=0;y<H;y++){const row=y*W,cy=(y/cell|0)*cw;
     for(let x=0;x<W;x++){const i=row+x,l=lum[i];
       if(l>=o.thr&&l-ref[i]>=o.dthr){const c=cy+(x/cell|0);cnt[c]++;sx[c]+=x;sy[c]+=y}}}
-  const seen=new Uint8Array(cw*ch);let best=null;
+  const seen=new Uint8Array(cw*ch),out=[];
   for(let c0=0;c0<cnt.length;c0++){
     if(!cnt[c0]||seen[c0])continue;
     const st=[c0];seen[c0]=1;let n=0,X=0,Y=0,minx=1e9,maxx=-1,miny=1e9,maxy=-1;
@@ -144,11 +145,21 @@ function detectBlob(lum,ref,W,H,o){
       for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
         const nx=cx+dx,ny=cy+dy;if(nx<0||ny<0||nx>=cw||ny>=ch)continue;
         const k=ny*cw+nx;if(cnt[k]&&!seen[k]){seen[k]=1;st.push(k)}}}
-    if(!best||n>best.n)best={n,x:X/n,y:Y/n,bw:(maxx-minx+1)*cell,bh:(maxy-miny+1)*cell};
+    if(n>=(o.minPx||5))out.push({n,x:X/n,y:Y/n,bw:(maxx-minx+1)*cell,bh:(maxy-miny+1)*cell});
   }
-  return best&&best.n>=(o.minPx||5)?best:null;
+  return out;
 }
-
+/* pick the candidate the Kalman filter expects; size-filtered against the ball's own area */
+function pickCandidate(cands,pred,d0){
+  const area0=Math.PI*(d0/2)*(d0/2);
+  let best=null,bd=1e9;
+  for(const c of cands){
+    if(c.n<area0*0.12||c.n>area0*14)continue;
+    const gate=4*Math.max(pred.sx,pred.sy)+d0*2,dist=Math.hypot(c.x-pred.x,c.y-pred.y);
+    if(dist<=gate&&dist<bd){bd=dist;best=c}
+  }
+  return best;
+}
 function measureBall(lum,W,H,tx,ty){
   let sx=tx|0,sy=ty|0,bl=0;
   for(let y=Math.max(0,sy-12);y<Math.min(H,sy+13);y++)for(let x=Math.max(0,sx-12);x<Math.min(W,sx+13);x++){
@@ -168,28 +179,6 @@ function measureBall(lum,W,H,tx,ty){
   return{x:X/n,y:Y/n,d,seedLum:bl};
 }
 
-function sim(v,launchDeg,rpm){
-  const m=.04593,r=.02135,A=Math.PI*r*r,rho=1.19,g=9.81,dt=.01;
-  let w=rpm*2*Math.PI/60,a=launchDeg*Math.PI/180,vx=v*Math.cos(a),vy=v*Math.sin(a),x=0,y=0,t=0,apex=0;
-  const pts=[[0,0]];
-  while(t<14){
-    const sp=Math.hypot(vx,vy),s=r*w/Math.max(sp,1);
-    const cd=0.21+0.0025*Math.max(0,70-sp),cl=Math.min(.25,1.5*s);
-    const k=.5*rho*A*sp/m;
-    const ax=-cd*k*vx-cl*k*vy, ay=-g-cd*k*vy+cl*k*vx;
-    const px=x,py=y;
-    vx+=ax*dt;vy+=ay*dt;x+=vx*dt;y+=vy*dt;t+=dt;w*=Math.exp(-dt/25);
-    if(y>apex)apex=y;
-    if(y<0){const f=py/(py-y||1);const cx=px+(x-px)*f;pts.push([cx,0]);
-      return{carry:cx,apex,time:t,land:Math.atan2(-vy,vx)*180/Math.PI,pts}}
-    if(pts.length%5===0)pts.push([x,y]);
-  }
-  return{carry:x,apex,time:t,land:0,pts};
-}
-function estSpin(club,speedMph,launch){
-  const c=CLUBS[club];
-  return Math.max(1500,c.spin*(speedMph/c.speed)*(1+0.035*(launch-c.launch)));
-}
 
 /* pts: [{x,y,t}] with pts[0] = ball origin (t = last frame before trigger) */
 function analyseSide(pts,ballPx,club){
@@ -243,7 +232,7 @@ const clubSel=$('club');Object.keys(CLUBS).forEach(k=>{const o=document.createEl
 function seg(id,key,cb){const el=$(id);el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   [...el.children].forEach(x=>x.classList.toggle('on',x===b));A[key]=b.dataset.v;cb&&cb()})}
 seg('segMode','mode',()=>{$('rearRow').style.display=A.mode==='rear'?'flex':'none';say(A.mode==='rear'?'Behind view: tap the ball, then Arm.':'Face-on view: tap the ball, then Arm.')});
-seg('segHand','hand');seg('segUnits','units',()=>{renderHist();if(A.last)showResult(A.last)});
+seg('segHand','hand');seg('segUnits','units',()=>{renderHist();if(A.last)showResult(A.last);update3d()});
 $('thr').oninput=e=>{$('thrV').textContent=e.target.value};
 $('dia').oninput=e=>{$('diaV').textContent=e.target.value;if(A.ball){A.ball.d=+e.target.value;drawOverlay()}};
 
@@ -326,14 +315,18 @@ function process(tms){
     if(A.trigFrames>=1){
       A.state='tracking';A.trigT=t;A.missed=0;
       A.pts=[{x:A.ball.x,y:A.ball.y,t:t-A.fpsMed}];
-      A.detectOnThis=true;
+      const d=A.ball.d;
+      A.kf=new BallKalman(A.ball.x,A.ball.y,1000*d,(300*d)**2,Math.max(1.5,d*0.2)**2);
+      A.kfT=t-A.fpsMed;
     } else {A.prevT=t;return}
   }
-  // tracking
-  const b=detectBlob(A.lum,A.ref,A.W,A.H,{thr,dthr:45,cell:8,minPx:Math.max(4,A.ball.d*A.ball.d*0.15)});
+  // tracking: Kalman prediction gates which blob is the ball
+  const pred=A.kf.predict(Math.max(1e-3,t-A.kfT));A.kfT=t;
+  const cands=detectBlobs(A.lum,A.ref,A.W,A.H,{thr,dthr:45,cell:8,minPx:Math.max(4,A.ball.d*A.ball.d*0.15)});
+  const b=pickCandidate(cands,pred,A.ball.d);
   if(b){
-    const last=A.pts[A.pts.length-1];
-    if(A.pts.length===1||Math.hypot(b.x-last.x,b.y-last.y)>2){A.pts.push({x:b.x,y:b.y,t});A.missed=0}
+    A.kf.update(b.x,b.y);const p=A.kf.pos,last=A.pts[A.pts.length-1];
+    if(A.pts.length===1||Math.hypot(p.x-last.x,p.y-last.y)>2){A.pts.push({x:p.x,y:p.y,t});A.missed=0}
   } else A.missed++;
   drawOverlay();
   const n=A.pts.length-1;
@@ -359,10 +352,11 @@ function finishShot(){
   }
   if(!r){say('Could not compute that shot. Try again.','#ffb454');$('bArm').disabled=false;return}
   r.mode=A.mode;r.club=club;r.ts=Date.now();r.path=A.pts.map(p=>[+(p.x/A.W).toFixed(4),+(p.y/A.H).toFixed(4)]);
+  if(r.mode==='side')A.lastSide={speedMs:r.speedMs,launch:r.launch,rpm:r.rpm,club};else{A.lastRear={start:r.start,curve:r.curve};$('sspin').value=Math.round(sidespinFromCurve(r.curve)/50)*50}
   A.last=r;A.shots.push({mode:r.mode,club,speedMs:r.speedMs||null,launch:r.launch??null,start:r.start??null,curve:r.curve??null,shape:r.shape||null,rpm:r.rpm||null,carry:r.carry||null,apex:r.apex||null,ts:r.ts});
   try{localStorage.setItem('gt_shots',JSON.stringify(A.shots.slice(-300)))}catch(e){}
   beep(1040,.15);$('flash').style.opacity=.5;setTimeout(()=>$('flash').style.opacity=0,120);
-  showResult(r);renderHist();drawOverlay(true);
+  showResult(r);renderHist();drawOverlay(true);update3d();
   say('Shot captured ('+r.nPts+' frames). Tap <b>Arm shot</b> for the next one.');
   $('bArm').disabled=false;
 }
@@ -407,6 +401,38 @@ function drawProfile(r){
   g.strokeStyle='#ffb454';g.lineWidth=3;g.beginPath();pts.forEach((p,i)=>{const x=10+p[0]*sx,y=h-10-p[1]*sy;i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
   g.fillStyle='#8fa89a';g.font='11px sans-serif';g.fillText('estimated flight profile · carry '+u.d(r.carry).toFixed(0)+' '+u.dst+', apex '+u.hh(r.apex).toFixed(0)+' '+u.h,8,12);
 }
+
+/* ---------- 3D flight view ---------- */
+$('sspin').oninput=()=>update3d();
+function update3d(){
+  const c=$('c3d'),S=A.lastSide;
+  if(!S){c.style.display='none';return}
+  c.style.display='block';
+  const side=+$('sspin').value,az=A.lastRear?A.lastRear.start:0,u=U();
+  $('sspinV').textContent=(side>0?'+':'')+side+' rpm '+(side>0?'(right)':side<0?'(left)':'');
+  const f=sim3d({v:S.speedMs,launch:Math.max(1,S.launch),az,backspin:S.rpm,sidespin:side});
+  const cv=$('f3d'),dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=250;cv.width=w*dpr;cv.height=h*dpr;
+  const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,w,h);
+  const D=Math.max(100,Math.ceil(f.carry/50)*50),W2=Math.max(40,Math.abs(f.offline)*1.6+20);
+  const C=[-0.28*D,0.26*D,-0.16*D],T=[0.55*D,0,0.05*f.offline];
+  let fw=[T[0]-C[0],T[1]-C[1],T[2]-C[2]];const fl=Math.hypot(...fw);fw=fw.map(a=>a/fl);
+  let rt=[fw[1]*0-fw[2]*1,fw[2]*0-fw[0]*0,fw[0]*1-fw[1]*0];const rl=Math.hypot(...rt);rt=rt.map(a=>a/rl);
+  const up=[rt[1]*fw[2]-rt[2]*fw[1],rt[2]*fw[0]-rt[0]*fw[2],rt[0]*fw[1]-rt[1]*fw[0]];
+  const FOC=w*1.25,cx=w/2,cy=h*0.5;
+  const P=p=>{const r=[p[0]-C[0],p[1]-C[1],p[2]-C[2]];const zc=r[0]*fw[0]+r[1]*fw[1]+r[2]*fw[2];
+    return[cx+FOC*(r[0]*rt[0]+r[1]*rt[1]+r[2]*rt[2])/zc,cy-FOC*(r[0]*up[0]+r[1]*up[1]+r[2]*up[2])/zc]};
+  const poly=(pts,fill)=>{g.beginPath();pts.forEach((p,i)=>{const s=P(p);i?g.lineTo(s[0],s[1]):g.moveTo(s[0],s[1])});g.closePath();g.fillStyle=fill;g.fill()};
+  poly([[-10,0,-W2],[D,0,-W2],[D,0,W2],[-10,0,W2]],'#10241a');
+  g.strokeStyle='#24382d';g.lineWidth=1;g.fillStyle='#8fa89a';g.font='11px sans-serif';
+  for(let d=0;d<=D;d+=50){const a=P([d,0,-W2]),b=P([d,0,W2]);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke();
+    if(d>0)g.fillText(Math.round(u.d(d))+' '+u.dst,Math.min(w-52,b[0]+4),b[1]+3)}
+  g.setLineDash([5,4]);g.strokeStyle='#3b5a48';g.beginPath();let q=P([0,0,0]);g.moveTo(q[0],q[1]);q=P([D,0,0]);g.lineTo(q[0],q[1]);g.stroke();g.setLineDash([]);
+  g.strokeStyle='rgba(255,255,255,.4)';g.lineWidth=2;g.beginPath();f.pts3.forEach((p,i)=>{const s=P([p[0],0,p[2]]);i?g.lineTo(s[0],s[1]):g.moveTo(s[0],s[1])});g.stroke();
+  g.strokeStyle='#ffb454';g.lineWidth=3;g.beginPath();f.pts3.forEach((p,i)=>{const s=P(p);i?g.lineTo(s[0],s[1]):g.moveTo(s[0],s[1])});g.stroke();
+  const L=f.pts3[f.pts3.length-1],ls=P(L);g.fillStyle='#fff';g.beginPath();g.arc(ls[0],ls[1],4,0,7);g.fill();
+  const off=L[2];
+  $('n3d').textContent='Carry '+u.d(f.carry).toFixed(0)+' '+u.dst+', '+Math.abs(u.d(off)).toFixed(0)+' '+u.dst+' '+(off>=0?'right':'left')+' of target line, apex '+u.hh(f.apex).toFixed(0)+' '+u.h+'. Start direction '+(az>=0?'R':'L')+Math.abs(az).toFixed(1)+'° '+(A.lastRear?'(from your behind shot)':'(no behind shot yet: set 0)')+'. Sidespin is a rough guess from the measured curve: use the slider to match what you saw.';
+}
 function renderHist(){
   const u=U();$('hSpd').textContent=u.spd;$('hCar').textContent='Carry~ '+u.dst;
   const rows=A.shots.slice(-12).reverse().map((s,i)=>{const n=A.shots.length-i;
@@ -429,10 +455,11 @@ function drawOverlay(final){
   }
 }
 renderHist();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(!navigator.mediaDevices)say('This browser has no camera access. Open over https in Safari.','#ff6b6b');
 }
 
-if(typeof module!=='undefined')module.exports={detectBlob,measureBall,sim,estSpin,analyseSide,analyseRear,CLUBS,lumFromRGBA};
+if(typeof module!=='undefined')module.exports={detectBlobs,pickCandidate,measureBall,sim,estSpin,analyseSide,analyseRear,CLUBS,lumFromRGBA};
 </script>
 </body>
 </html>
